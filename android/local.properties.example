@@ -1,0 +1,9 @@
+# File ini HANYA contoh. GitHub Actions akan membuat local.properties
+# yang sesungguhnya secara otomatis saat build (lewat flutter pub get),
+# jadi Anda TIDAK perlu membuat file ini secara manual untuk build via
+# GitHub Actions.
+#
+# Baris ini hanya relevan jika suatu saat Anda build di laptop sendiri
+# dengan Flutter SDK terinstall:
+#
+# flutter.sdk=/path/ke/flutter/sdk/anda

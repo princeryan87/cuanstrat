@@ -1,0 +1,79 @@
+plugins {
+    id "com.android.application"
+    id "kotlin-android"
+    id "dev.flutter.flutter-gradle-plugin"
+}
+
+def localProperties = new Properties()
+def localPropertiesFile = rootProject.file("local.properties")
+if (localPropertiesFile.exists()) {
+    localPropertiesFile.withReader("UTF-8") { reader ->
+        localProperties.load(reader)
+    }
+}
+
+def flutterVersionCode = localProperties.getProperty("flutter.versionCode")
+if (flutterVersionCode == null) {
+    flutterVersionCode = "1"
+}
+
+def flutterVersionName = localProperties.getProperty("flutter.versionName")
+if (flutterVersionName == null) {
+    flutterVersionName = "1.0"
+}
+
+android {
+    namespace "com.example.idx_screener"
+    compileSdk 34
+    // Di-pin manual ke 25.1.8937393 karena beberapa plugin (path_provider,
+    // shared_preferences, url_launcher) butuh versi NDK ini secara
+    // spesifik - default flutter.ndkVersion di beberapa versi Flutter
+    // SDK masih lebih lama (23.x) dan menimbulkan warning/incompatibility.
+    ndkVersion "25.1.8937393"
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    sourceSets {
+        main.java.srcDirs += "src/main/kotlin"
+    }
+
+    defaultConfig {
+        // Bundle ID aplikasi - bisa diganti jika mau, tidak wajib
+        applicationId "com.example.idx_screener"
+        minSdkVersion 23
+        targetSdkVersion 34
+        versionCode flutterVersionCode.toInteger()
+        versionName flutterVersionName
+    }
+
+    buildTypes {
+        release {
+            // Pakai debug signing supaya bisa langsung di-build tanpa
+            // perlu membuat keystore sendiri terlebih dahulu.
+            // Ini AMAN untuk pemakaian pribadi (tidak akan dipublikasikan
+            // ke Play Store), tapi tidak ideal untuk distribusi luas.
+            //
+            // minify & shrinkResources sengaja dimatikan keduanya: kalau
+            // diaktifkan, R8 mencari kelas opsional Play Store dynamic
+            // delivery (SplitCompatApplication) yang tidak kita pakai,
+            // dan build gagal. APK jadi sedikit lebih besar tapi build
+            // jauh lebih simpel & stabil untuk pemakaian pribadi.
+            signingConfig signingConfigs.debug
+            minifyEnabled false
+            shrinkResources false
+        }
+    }
+}
+
+flutter {
+    source "../.."
+}
+
+dependencies {}

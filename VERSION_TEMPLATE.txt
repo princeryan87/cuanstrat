@@ -1,0 +1,6 @@
+Cuanstrat
+Versi: __VERSION__
+Tanggal build: __BUILD_DATE__
+
+Catatan: nomor versi ini harus sama dengan "kAppVersion" di
+lib/update_checker.dart pada commit yang dipakai untuk build ini.
