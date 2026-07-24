@@ -24,7 +24,7 @@ if (flutterVersionName == null) {
 
 android {
     namespace "com.example.idx_screener"
-    compileSdk 34
+    compileSdk 36
     // Di-pin manual ke 25.1.8937393 karena beberapa plugin (path_provider,
     // shared_preferences, url_launcher) butuh versi NDK ini secara
     // spesifik - default flutter.ndkVersion di beberapa versi Flutter
@@ -48,7 +48,7 @@ android {
         // Bundle ID aplikasi - bisa diganti jika mau, tidak wajib
         applicationId "com.example.idx_screener"
         minSdkVersion 23
-        targetSdkVersion 34
+        targetSdkVersion 36
         versionCode flutterVersionCode.toInteger()
         versionName flutterVersionName
     }
