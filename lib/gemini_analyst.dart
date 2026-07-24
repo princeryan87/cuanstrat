@@ -50,6 +50,32 @@ class TradeRecommendation {
   bool get isBuy => action.toUpperCase() == 'BUY';
 }
 
+/// One AI-picked stock in the "AI Stockpick" (top-N) feature. Unlike
+/// [TradeRecommendation], this always represents a BUY-worthy pick
+/// (the AI is only ever asked to select the best candidates), so there
+/// is no separate `action` field here.
+class StockPick {
+  final String code;
+  final double support;
+  final double resistance;
+  final double buyPrice;
+  final double cutLoss;
+  final double tp1;
+  final double tp2;
+  final String note;
+
+  const StockPick({
+    required this.code,
+    required this.support,
+    required this.resistance,
+    required this.buyPrice,
+    required this.cutLoss,
+    required this.tp1,
+    required this.tp2,
+    required this.note,
+  });
+}
+
 class GeminiAnalyst {
   final http.Client _client;
 
@@ -256,6 +282,122 @@ Jika action bukan BUY, isi buy_price/cut_loss/tp1/tp2 dengan 0.
         tp2: numOf(data['tp2']),
         note: (data['note'] as String? ?? '').trim(),
       );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// AI Stockpick: takes a shortlist of candidates that has ALREADY been
+  /// narrowed down locally by math (momentum/trend/volume score - see
+  /// Screener.runAiStockPick), and asks Gemini to pick the best [topN]
+  /// BUY candidates with structured trading levels. This is a SINGLE
+  /// batched request no matter how large the shortlist is (deliberately
+  /// kept to one call to save the user's AI credit/quota) - the caller
+  /// is responsible for keeping [candidateLines] compact (a few dozen
+  /// entries, not hundreds). Returns null on any failure.
+  Future<List<StockPick>?> pickTopStocks({
+    required String apiKey,
+    required List<String> candidateLines,
+    int topN = 10,
+  }) async {
+    if (apiKey.trim().isEmpty || candidateLines.isEmpty) return null;
+
+    final prompt = '''
+Berikut daftar kandidat saham IDX hasil pre-filter teknikal matematis
+(skor momentum/trend/volume sudah dihitung secara matematis, JANGAN
+dihitung ulang):
+
+Kode | Harga | RSI | SMA20 | SMA50 | ATR14 | High20 | Vol/VolMA20
+${candidateLines.join('\n')}
+
+Dari daftar di atas, pilih TEPAT $topN saham TERBAIK untuk swing
+trading jangka pendek (BUY), urutkan dari yang paling direkomendasikan
+ke yang kurang direkomendasikan.
+Balas HANYA JSON array valid (tanpa markdown, tanpa teks lain), tepat
+$topN elemen, masing-masing dengan struktur PERSIS:
+{"code":"KODE","support":angka,"resistance":angka,"buy_price":angka,"cut_loss":angka,"tp1":angka,"tp2":angka,"note":"alasan singkat max 1 kalimat, Bahasa Indonesia"}
+''';
+
+    final url = Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent');
+
+    try {
+      final resp = await _client
+          .post(
+            url,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey.trim(),
+            },
+            body: jsonEncode({
+              'contents': [
+                {
+                  'parts': [
+                    {'text': prompt}
+                  ]
+                }
+              ],
+              'generationConfig': {
+                'responseMimeType': 'application/json',
+              },
+            }),
+          )
+          .timeout(const Duration(seconds: 30));
+
+      if (resp.statusCode != 200) return null;
+
+      final json = jsonDecode(resp.body) as Map<String, dynamic>;
+      final candidates = json['candidates'] as List<dynamic>?;
+      if (candidates == null || candidates.isEmpty) return null;
+
+      final candidate = candidates[0] as Map<String, dynamic>;
+      final content = candidate['content'] as Map<String, dynamic>?;
+      final parts = content?['parts'] as List<dynamic>?;
+      if (parts == null || parts.isEmpty) return null;
+
+      final rawText = parts
+          .map((p) => (p as Map<String, dynamic>)['text'] as String? ?? '')
+          .join()
+          .trim();
+      if (rawText.isEmpty) return null;
+
+      final cleaned =
+          rawText.replaceAll('```json', '').replaceAll('```', '').trim();
+
+      final decoded = jsonDecode(cleaned);
+      // Be defensive: accept either a bare JSON array, or an object
+      // wrapping it (in case the model doesn't follow the format
+      // instruction exactly), e.g. {"picks": [...]}.
+      final list = decoded is List
+          ? decoded
+          : (decoded is Map && decoded['picks'] is List)
+              ? decoded['picks'] as List
+              : null;
+      if (list == null) return null;
+
+      double numOf(dynamic v) {
+        if (v is num) return v.toDouble();
+        if (v is String) return double.tryParse(v) ?? 0;
+        return 0;
+      }
+
+      final picks = <StockPick>[];
+      for (final item in list) {
+        if (item is! Map) continue;
+        final code = (item['code'] as String? ?? '').trim().toUpperCase();
+        if (code.isEmpty) continue;
+        picks.add(StockPick(
+          code: code,
+          support: numOf(item['support']),
+          resistance: numOf(item['resistance']),
+          buyPrice: numOf(item['buy_price']),
+          cutLoss: numOf(item['cut_loss']),
+          tp1: numOf(item['tp1']),
+          tp2: numOf(item['tp2']),
+          note: (item['note'] as String? ?? '').trim(),
+        ));
+      }
+      return picks.isEmpty ? null : picks;
     } catch (_) {
       return null;
     }
