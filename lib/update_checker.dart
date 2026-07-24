@@ -17,7 +17,7 @@ import 'package:http/http.dart' as http;
 
 /// Bump this manually each time you cut a new release, to match the
 /// "latest_version" you publish in version.json for that release.
-const String kAppVersion = '1.2.0';
+const String kAppVersion = '1.3.0';
 
 // TODO: ganti dengan URL raw GitHub repo PUBLIK Anda (tempat APK rilis).
 // Contoh: https://raw.githubusercontent.com/USERNAME/REPO/main/version.json
