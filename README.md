@@ -9,7 +9,87 @@ pengguna sendiri (BYOK - Bring Your Own Key).
 
 ---
 
-## 0. Perubahan besar dari versi sebelumnya
+## 0. Update fitur terbaru (di atas versi 1.2.0)
+
+Dua fitur baru ditambahkan ke app ini:
+
+### A. Keep screen on saat screening berjalan
+Sebelumnya, kalau layar HP mati (auto-lock) atau app di-minimize saat
+proses screening jalan, prosesnya terasa "pause" dan baru lanjut saat
+layar/app dibuka lagi. Sekarang app otomatis mengaktifkan **wakelock**
+(package `wakelock_plus`) begitu proses screening (baik tombol strategi
+maupun cek satu saham) mulai, dan mematikannya lagi begitu selesai —
+jadi layar tidak akan auto-lock selama proses berjalan.
+
+Catatan: ini menjamin layar tetap menyala. Kalau HP punya battery
+optimization yang sangat agresif (banyak terjadi di HP Xiaomi/Oppo/Vivo
+dll) dan app di-minimize dalam waktu lama, OS tetap berpotensi
+menghentikan proses di background — itu di luar cakupan wakelock,
+solusinya kalau dibutuhkan adalah foreground service (belum
+diimplementasikan di versi ini).
+
+Konsekuensi build: perlu permission `WAKE_LOCK` baru di
+`AndroidManifest.xml` (sudah ditambahkan) dan dependency
+`wakelock_plus` baru di `pubspec.yaml`.
+
+### B. Rekomendasi AI (support/resistance/buy/CL/TP1/TP2)
+Sebelumnya, hasil screening hanya menampilkan harga & RSI (untuk hasil
+full-screen) atau harga/RSI + status 5-7 strategi (untuk cek satu
+saham), plus analisa berita/sentimen opsional dari Gemini.
+
+Sekarang, kalau pengguna sudah mengisi API Key Gemini sendiri (BYOK) di
+Settings, setiap saham yang **lolos kriteria matematis** akan otomatis
+mendapat tambahan blok "🤖 Rekomendasi AI" di bawah baris harga/RSI-nya,
+berisi:
+
+- **Action**: BUY / WAIT / AVOID
+- Kalau BUY: **Support**, **Resistance**, **harga Buy**, **Cut Loss
+  (CL)**, **TP1**, **TP2**
+- Catatan singkat (maksimal 1 kalimat)
+- Disclaimer tetap: *"Ini analisa otomatis dari AI sebagai alat bantu,
+  bukan rekomendasi mutlak. Harap analisa mandiri kembali."*
+
+Penting — proses screening **tetap murni matematis** seperti biasa;
+Gemini **hanya dipanggil untuk saham yang sudah lolos filter
+strategi** (bukan untuk semua saham di CSV), supaya hemat kuota/biaya
+API pengguna. Kalau API Key kosong, blok ini otomatis tidak muncul dan
+app berjalan seperti biasa hanya dengan analisa matematis. Fitur ini
+berlaku untuk kedua mode: screening seluruh saham (5 tombol strategi)
+maupun cek satu saham (search box).
+
+Detail teknis: prompt untuk rekomendasi ini terpisah dari prompt
+analisa berita/sentimen yang sudah ada sebelumnya (fungsi baru
+`GeminiAnalyst.recommend()` di `gemini_analyst.dart`), dan meminta
+Gemini membalas dalam format JSON singkat supaya cepat & tanpa
+penjelasan panjang — beda dari `analyze()` (fungsi lama, tetap ada,
+untuk analisa berita + valuasi 4-5 kalimat di cek satu saham).
+
+Kalau Anda mau rilis ini sebagai versi baru, jangan lupa naikkan
+`kAppVersion` di `lib/update_checker.dart` dan `version.json` di repo
+publik (lihat bagian 1.B & 2).
+
+### C. Fix build gagal karena `package_info_plus` / wakelock_plus
+Menambahkan `wakelock_plus` (untuk fitur A di atas) menarik dependency
+transitif `package_info_plus` versi baru, yang Gradle file-nya
+mengasumsikan Flutter SDK versi baru (subproject plugin sudah
+otomatis dapat extension `flutter`, bukan cuma modul `:app`). Kalau CI
+masih pakai Flutter SDK lama, build APK release akan gagal dengan
+error seperti:
+
+```
+Could not get unknown property 'flutter' for extension 'android'...
+compileSdkVersion is not specified. Please add it to build.gradle
+```
+
+Fix-nya: `.github/workflows/build_apk.yml` sudah dinaikkan dari
+`flutter-version: '3.24.0'` ke `'3.35.5'`. Kalau Anda build manual di
+laptop sendiri (bukan lewat GitHub Actions), pastikan juga
+`flutter --version` di laptop Anda minimal di versi yang sama
+(`flutter upgrade` kalau masih lama).
+
+---
+
+## 0.1. Perubahan besar dari versi sebelumnya
 
 | Versi lama | Versi baru |
 |---|---|
@@ -149,7 +229,10 @@ pengguna (misal update cara pakai karena ada fitur baru), edit file
   CSV, hasil ditampilkan dalam popup (tidak lagi ke Telegram), dengan
   tombol "Salin ke Clipboard". Hasil juga otomatis tersimpan sebagai
   file .txt di cache HP (sementara, bisa terhapus otomatis oleh
-  Android saat butuh ruang).
+  Android saat butuh ruang). Selama proses berjalan, layar HP tidak
+  akan auto-lock (wakelock aktif otomatis), dan setiap saham yang
+  lolos kriteria bisa mendapat tambahan blok "Rekomendasi AI" kalau
+  API Key Gemini sudah diisi (lihat bagian 0.B).
 - Ikon gear di samping tiap tombol strategi: dialog tuning parameter
   strategi (tidak berubah dari sebelumnya).
 - Ikon gear di pojok kanan atas header: membuka halaman Settings
@@ -157,8 +240,10 @@ pengguna (misal update cara pakai karena ada fitur baru), edit file
   sendiri (BYOK). Kalau diisi, search box otomatis menyertakan
   analisa AI di laporan. Kalau dikosongkan, search box tetap
   berfungsi normal hanya dengan analisa matematis.
-- Search box: cek 1 saham dengan 5 strategi + (opsional) analisa AI,
-  hasil juga via popup + salin clipboard.
+- Search box: cek 1 saham dengan 5-7 strategi + (opsional) blok
+  Rekomendasi AI (support/resistance/buy/CL/TP1/TP2) + analisa
+  berita/sentimen AI, hasil juga via popup + salin clipboard. Layar
+  juga tidak auto-lock selama pencarian berjalan.
 - Saat tombol back ditekan di halaman utama: muncul popup donasi
   QRIS DANA (di-load dari URL remote) + tombol "Kritik & Saran"
   (membuka aplikasi Email lewat mailto:). Tombol "Tutup App" untuk
@@ -221,7 +306,9 @@ idx_screener/
     settings_dialog.dart - dialog popup tuning parameter per strategi
     app_settings.dart    - model setting umum app (Gemini API Key BYOK) + persistence
     settings_page.dart   - halaman Settings terpisah (isi API Key Gemini)
-    gemini_analyst.dart  - panggilan Gemini API (BYOK, bukan key developer)
+    gemini_analyst.dart  - panggilan Gemini API (BYOK, bukan key developer):
+                           recommend() untuk rekomendasi support/resistance/
+                           buy/CL/TP, analyze() untuk analisa berita/sentimen
     local_report.dart    - tulis hasil ke file .txt di cache HP
     report_dialog.dart   - popup hasil + tombol Salin ke Clipboard
     donation_config.dart - URL QRIS remote + email feedback
@@ -229,7 +316,8 @@ idx_screener/
     update_checker.dart  - cek version.json dari GitHub publik
     indicators.dart      - kalkulasi indikator teknikal (pure Dart)
     yahoo_finance.dart   - ambil data harga dari Yahoo Finance
-  pubspec.yaml           - dependency: http, shared_preferences, path_provider, url_launcher
+  pubspec.yaml           - dependency: http, shared_preferences, path_provider,
+                           url_launcher, cached_network_image, wakelock_plus
 ```
 
 ---
@@ -243,6 +331,9 @@ idx_screener/
 | Dialog update tidak pernah muncul | Pastikan kVersionCheckUrl mengarah ke raw URL, dan latest_version di JSON lebih besar dari kAppVersion (format x.y.z) |
 | Tombol Kritik & Saran tidak membuka apa-apa | Pastikan ada aplikasi Email terpasang di HP, dan feedbackEmail sudah diisi |
 | Search box tidak menampilkan analisa AI | Cek API Key Gemini sudah diisi di halaman Settings, dan key tersebut valid/aktif |
+| Blok "Rekomendasi AI" tidak muncul di hasil | Wajar kalau API Key Gemini kosong (memang di-skip). Kalau sudah diisi tapi tetap tidak muncul: cek koneksi internet, kuota/billing API Key, atau saham tersebut memang tidak lolos kriteria strategi manapun (untuk mode full-screen, blok ini hanya muncul untuk saham yang lolos) |
+| Layar tetap auto-lock saat screening | Pastikan build sudah menyertakan dependency `wakelock_plus` (cek `pubspec.yaml` & `flutter pub get` sukses tanpa error) dan permission `WAKE_LOCK` ada di `AndroidManifest.xml` |
+| Build APK gagal: `Could not get unknown property 'flutter'` / `compileSdkVersion is not specified` (biasanya nunjuk ke `package_info_plus`) | Flutter SDK yang dipakai build terlalu lama untuk plugin yang dipakai. Update `flutter-version` di `.github/workflows/build_apk.yml` ke versi lebih baru (sudah di-set ke `3.35.5`), atau `flutter upgrade` kalau build manual di laptop |
 
 Kalau ada error spesifik saat build atau pakai, kirim screenshot/teks
 errornya — kita debug bersama seperti sebelumnya.
