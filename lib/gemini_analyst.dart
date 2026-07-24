@@ -240,7 +240,7 @@ Jika action bukan BUY, isi buy_price/cut_loss/tp1/tp2 dengan 0.
 
       final data = jsonDecode(cleaned) as Map<String, dynamic>;
 
-      double num(dynamic v) {
+      double numOf(dynamic v) {
         if (v is num) return v.toDouble();
         if (v is String) return double.tryParse(v) ?? 0;
         return 0;
@@ -248,12 +248,12 @@ Jika action bukan BUY, isi buy_price/cut_loss/tp1/tp2 dengan 0.
 
       return TradeRecommendation(
         action: (data['action'] as String? ?? 'WAIT').toUpperCase(),
-        support: num(data['support']),
-        resistance: num(data['resistance']),
-        buyPrice: num(data['buy_price']),
-        cutLoss: num(data['cut_loss']),
-        tp1: num(data['tp1']),
-        tp2: num(data['tp2']),
+        support: numOf(data['support']),
+        resistance: numOf(data['resistance']),
+        buyPrice: numOf(data['buy_price']),
+        cutLoss: numOf(data['cut_loss']),
+        tp1: numOf(data['tp1']),
+        tp2: numOf(data['tp2']),
         note: (data['note'] as String? ?? '').trim(),
       );
     } catch (_) {
