@@ -189,6 +189,72 @@ class _ScreenerHomePageState extends State<ScreenerHomePage> {
     }
   }
 
+  Future<void> _runAiStockPick() async {
+    if (_busy) return;
+
+    if (_appSettings.geminiApiKey.trim().isEmpty) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF161D18),
+          title: const Text('API Key Gemini Belum Diisi'),
+          content: const Text(
+            'AI Stockpick butuh API Key Gemini milik Anda sendiri (BYOK) '
+            'untuk memilih 10 saham rekomendasi. Isi dulu di halaman '
+            'Settings (ikon gear di pojok kanan atas).',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Tutup'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _openSettingsPage();
+              },
+              child: const Text('Buka Settings'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _status = 'Memulai AI Stockpick...';
+    });
+
+    await WakelockPlus.enable();
+
+    try {
+      final result = await _screener.runAiStockPick(
+        geminiApiKey: _appSettings.geminiApiKey,
+        onProgress: (msg) {
+          if (mounted) setState(() => _status = msg);
+        },
+      );
+      if (mounted) {
+        setState(() {
+          _status = result.hitCount > 0
+              ? 'Selesai. ${result.hitCount} saham pilihan AI.'
+              : 'AI tidak memberikan rekomendasi saat ini.';
+        });
+        await showReportDialog(
+          context,
+          title: 'AI Stockpick',
+          content: result.text,
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => _status = 'Gagal: $e');
+    } finally {
+      await WakelockPlus.disable();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _runSearch() async {
     final code = _searchController.text.trim();
     if (code.isEmpty || _busy) return;
@@ -295,6 +361,14 @@ class _ScreenerHomePageState extends State<ScreenerHomePage> {
                   ],
                 ),
                 const SizedBox(height: 22),
+
+                _AiStockPickButton(
+                  busy: _busy || !_settingsLoaded,
+                  onTap: _runAiStockPick,
+                ),
+                const SizedBox(height: 18),
+                Divider(color: Colors.white.withOpacity(0.12)),
+                const SizedBox(height: 18),
 
                 for (final spec in _buttons) ...[
                   _StrategyButton(
@@ -413,6 +487,66 @@ class _ScreenerHomePageState extends State<ScreenerHomePage> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AiStockPickButton extends StatelessWidget {
+  final bool busy;
+  final VoidCallback onTap;
+
+  const _AiStockPickButton({
+    required this.busy,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 76,
+      child: ElevatedButton(
+        onPressed: busy ? null : onTap,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: const Color(0xFF6C3FC5),
+          foregroundColor: Colors.white,
+          disabledBackgroundColor: const Color(0xFF6C3FC5).withOpacity(0.35),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+          elevation: 0,
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+        ),
+        child: Row(
+          children: [
+            const Text('🎯', style: TextStyle(fontSize: 30)),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'AI STOCKPICK',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '10 saham pilihan AI + support/resistance/CL/TP',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: Colors.white.withOpacity(0.85),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
