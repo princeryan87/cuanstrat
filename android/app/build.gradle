@@ -25,11 +25,10 @@ if (flutterVersionName == null) {
 android {
     namespace "com.example.idx_screener"
     compileSdk 36
-    // Di-pin manual ke 25.1.8937393 karena beberapa plugin (path_provider,
-    // shared_preferences, url_launcher) butuh versi NDK ini secara
-    // spesifik - default flutter.ndkVersion di beberapa versi Flutter
-    // SDK masih lebih lama (23.x) dan menimbulkan warning/incompatibility.
-    ndkVersion "25.1.8937393"
+    // Di-pin manual ke 27.0.12077973 karena beberapa plugin (package_info_plus,
+    // path_provider, shared_preferences, sqflite, url_launcher,
+    // wakelock_plus) butuh versi NDK ini secara spesifik.
+    ndkVersion "27.0.12077973"
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
