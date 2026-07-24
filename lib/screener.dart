@@ -154,6 +154,119 @@ class Screener {
     return ScreenResult(text: fullText, file: file, hitCount: hits.length);
   }
 
+  /// "AI Stockpick": scans the WHOLE ticker universe using pure math
+  /// (same fetch loop as runFullScreen) and computes a lightweight
+  /// momentum/trend/volume score LOCALLY for every ticker - no AI
+  /// involved at this stage. Only the top [shortlistSize] candidates
+  /// by that score are kept, then sent to Gemini in a SINGLE batched
+  /// request asking it to pick the best [pickCount] BUY picks with
+  /// support/resistance/buy/CL/TP1/TP2. This means the whole feature
+  /// costs exactly ONE Gemini API call, no matter how many tickers are
+  /// in the CSV - deliberately cheap on the user's AI credit/quota.
+  Future<ScreenResult> runAiStockPick({
+    required String geminiApiKey,
+    ProgressCallback? onProgress,
+    Duration delayBetweenRequests = const Duration(milliseconds: 250),
+    int shortlistSize = 40,
+    int pickCount = 10,
+  }) async {
+    final codes = await loadTickerCodes();
+    final scored = <_ScoredCandidate>[];
+    var processed = 0;
+
+    for (final code in codes) {
+      processed++;
+      if (processed % 25 == 0) {
+        onProgress?.call('Menganalisa $processed/${codes.length}...');
+      }
+
+      final ticker = _yahoo.tickerToJk(code);
+      if (ticker.isEmpty) continue;
+
+      final candles = await _yahoo.fetchDaily(ticker, range: '6mo');
+      if (candles.length < 40) {
+        await Future.delayed(delayBetweenRequests);
+        continue;
+      }
+
+      final techPair = getTechBase(candles);
+      final last = techPair.$1;
+      if (last == null) {
+        await Future.delayed(delayBetweenRequests);
+        continue;
+      }
+
+      final score = _momentumScore(last);
+      if (score.isFinite) {
+        scored.add(_ScoredCandidate(code: code, tech: last, score: score));
+      }
+
+      await Future.delayed(delayBetweenRequests);
+    }
+
+    scored.sort((a, b) => b.score.compareTo(a.score));
+    final shortlist = scored.take(shortlistSize).toList();
+
+    if (shortlist.isEmpty) {
+      const text =
+          'Tidak ada kandidat saham yang lolos pre-filter teknikal saat ini. Coba lagi nanti.';
+      final file =
+          await _reportWriter.writeReport(text, prefix: 'ai_stockpick');
+      return ScreenResult(text: text, file: file, hitCount: 0);
+    }
+
+    onProgress?.call(
+        'Meminta AI memilih top $pickCount dari ${shortlist.length} kandidat...');
+
+    final candidateLines = shortlist.map((c) {
+      final t = c.tech;
+      final volRatio =
+          (!t.volMa20.isNaN && t.volMa20 > 0) ? (t.volume / t.volMa20) : 0.0;
+      return '${c.code} | ${_fmtPrice(t.close)} | RSI ${t.rsi.toStringAsFixed(1)} | '
+          'SMA20 ${_fmtPrice(t.sma20)} | SMA50 ${_fmtPrice(t.sma50)} | '
+          'ATR ${t.atr.toStringAsFixed(1)} | High20 ${_fmtPrice(t.high20)} | '
+          'Vol/VolMA20 ${volRatio.toStringAsFixed(2)}x';
+    }).toList();
+
+    // SATU-SATUNYA panggilan Gemini di seluruh fitur ini - hemat kredit.
+    final picks = await _gemini.pickTopStocks(
+      apiKey: geminiApiKey,
+      candidateLines: candidateLines,
+      topN: pickCount,
+    );
+
+    onProgress?.call('Menyusun laporan...');
+
+    final header = 'AI STOCKPICK - Top ${picks?.length ?? 0} Rekomendasi AI\n'
+        'Waktu: ${DateTime.now()}\n'
+        'Total saham dicek: ${codes.length} | Kandidat lolos pre-filter matematis: ${shortlist.length}\n'
+        '${'=' * 36}\n\n';
+
+    String body;
+    if (picks == null || picks.isEmpty) {
+      body = 'AI tidak berhasil memberikan rekomendasi saat ini. Coba lagi '
+          'beberapa saat lagi, atau cek API Key Gemini di Settings.';
+    } else {
+      body = picks
+          .asMap()
+          .entries
+          .map((e) => '${e.key + 1}. ${_formatStockPick(e.value)}')
+          .join('\n\n');
+    }
+
+    final disclaimer = '\n\n${'-' * 36}\n*Ini adalah analisa otomatis dari '
+        'AI sebagai alat bantu, bukan rekomendasi mutlak. Harap analisa '
+        'mandiri kembali sebelum mengambil keputusan transaksi.';
+
+    final fullText = header + body + disclaimer;
+
+    final file =
+        await _reportWriter.writeReport(fullText, prefix: 'ai_stockpick');
+
+    return ScreenResult(
+        text: fullText, file: file, hitCount: picks?.length ?? 0);
+  }
+
   /// Runs all 5 strategies against a single ticker, writes the combined
   /// report to a local .txt file, and — if [geminiApiKey] is non-empty —
   /// also asks Gemini (with the user's own key) for a news/sentiment
@@ -292,6 +405,73 @@ Kriteria dipenuhi jika status bukan SKIP.''';
     return buf.toString();
   }
 
+  String _formatStockPick(StockPick p) {
+    final buf = StringBuffer();
+    buf.writeln(p.code);
+    buf.writeln('   Support: ${_fmtPrice(p.support)}  |  '
+        'Resistance: ${_fmtPrice(p.resistance)}');
+    buf.writeln('   Buy: ${_fmtPrice(p.buyPrice)}  |  '
+        'CL: ${_fmtPrice(p.cutLoss)}');
+    buf.writeln('   TP1: ${_fmtPrice(p.tp1)}  |  '
+        'TP2: ${_fmtPrice(p.tp2)}');
+    if (p.note.isNotEmpty) {
+      buf.write('   Catatan: ${p.note}');
+    }
+    return buf.toString();
+  }
+
+  /// Purely local/mathematical momentum-trend-volume score used to
+  /// shortlist candidates for AI Stockpick BEFORE any AI call is made.
+  /// Higher = more attractive short-term swing setup. Returns
+  /// double.negativeInfinity for tickers with unusable/NaN data so
+  /// they're filtered out (score.isFinite check by the caller).
+  double _momentumScore(TechRow t) {
+    if (t.rsi.isNaN || t.close.isNaN || t.sma20.isNaN || t.sma50.isNaN) {
+      return double.negativeInfinity;
+    }
+    if (t.close <= 0 || t.volMa20.isNaN || t.volMa20 <= 0) {
+      return double.negativeInfinity;
+    }
+
+    var score = 0.0;
+
+    // Struktur uptrend: harga di atas MA20 & MA50, MA20 di atas MA50.
+    if (t.close > t.sma20) score += 1;
+    if (t.close > t.sma50) score += 1;
+    if (t.sma20 > t.sma50) score += 1;
+
+    // RSI di zona "sehat" (momentum naik, belum jenuh beli parah).
+    if (t.rsi >= 45 && t.rsi <= 70) {
+      score += 2;
+    } else if (t.rsi > 70 && t.rsi <= 80) {
+      score += 0.5;
+    } else if (t.rsi < 30) {
+      score -= 1;
+    }
+
+    // Konfirmasi volume: volume hari ini vs rata-rata 20 hari.
+    final volRatio = t.volume / t.volMa20;
+    if (!volRatio.isNaN) {
+      if (volRatio >= 1.5) {
+        score += 2;
+      } else if (volRatio >= 1.0) {
+        score += 1;
+      }
+    }
+
+    // Kedekatan dengan breakout: harga dekat/menembus high 20 hari.
+    if (!t.high20.isNaN && t.high20 > 0) {
+      final distToHigh = (t.high20 - t.close) / t.high20;
+      if (distToHigh <= 0) {
+        score += 2;
+      } else if (distToHigh <= 0.03) {
+        score += 1;
+      }
+    }
+
+    return score;
+  }
+
   String _fmtPrice(double v) {
     final intVal = v.round();
     final s = intVal.toString();
@@ -307,4 +487,19 @@ Kriteria dipenuhi jika status bukan SKIP.''';
     _yahoo.close();
     _gemini.close();
   }
+}
+
+/// Internal helper: one ticker + its computed indicators + its local
+/// momentum/trend/volume score, used to build the shortlist for AI
+/// Stockpick before the (single) Gemini call is made.
+class _ScoredCandidate {
+  final String code;
+  final TechRow tech;
+  final double score;
+
+  _ScoredCandidate({
+    required this.code,
+    required this.tech,
+    required this.score,
+  });
 }
