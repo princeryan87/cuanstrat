@@ -39,4 +39,4 @@ jobs:
         with:
           name: idx-screener-apk
           path: build/app/outputs/flutter-apk/app-release.apk
-          retention-days: 30
+          retention-days: 3
