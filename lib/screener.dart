@@ -407,7 +407,8 @@ Kriteria dipenuhi jika status bukan SKIP.''';
 
   String _formatStockPick(StockPick p) {
     final buf = StringBuffer();
-    buf.writeln(p.code);
+    final statusLabel = p.isBuy ? 'BUY' : 'WAIT & SEE';
+    buf.writeln('${p.code}  [$statusLabel]');
     buf.writeln('   Support: ${_fmtPrice(p.support)}  |  '
         'Resistance: ${_fmtPrice(p.resistance)}');
     buf.writeln('   Buy: ${_fmtPrice(p.buyPrice)}  |  '
