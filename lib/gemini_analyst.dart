@@ -56,6 +56,7 @@ class TradeRecommendation {
 /// is no separate `action` field here.
 class StockPick {
   final String code;
+  final String status; // "BUY" | "WAIT"
   final double support;
   final double resistance;
   final double buyPrice;
@@ -66,6 +67,7 @@ class StockPick {
 
   const StockPick({
     required this.code,
+    required this.status,
     required this.support,
     required this.resistance,
     required this.buyPrice,
@@ -74,6 +76,8 @@ class StockPick {
     required this.tp2,
     required this.note,
   });
+
+  bool get isBuy => status.toUpperCase() == 'BUY';
 }
 
 class GeminiAnalyst {
@@ -238,6 +242,8 @@ Jika action bukan BUY, isi buy_price/cut_loss/tp1/tp2 dengan 0.
               ],
               'generationConfig': {
                 'responseMimeType': 'application/json',
+                'thinkingConfig': {'thinkingBudget': 0},
+                'maxOutputTokens': 1024,
               },
             }),
           )
@@ -310,12 +316,20 @@ dihitung ulang):
 Kode | Harga | RSI | SMA20 | SMA50 | ATR14 | High20 | Vol/VolMA20
 ${candidateLines.join('\n')}
 
-Dari daftar di atas, pilih TEPAT $topN saham TERBAIK untuk swing
-trading jangka pendek (BUY), urutkan dari yang paling direkomendasikan
-ke yang kurang direkomendasikan.
+Urutkan & pilih TEPAT $topN saham dari daftar di atas, dari yang
+paling menarik ke yang paling kurang menarik untuk swing trading
+jangka pendek. WAJIB kembalikan tepat $topN item - JANGAN kurang dari
+$topN meskipun tidak semuanya layak BUY kuat. Untuk saham yang levelnya
+kurang meyakinkan/masih perlu konfirmasi, tetap sertakan dalam list
+dengan status "WAIT" (bukan "BUY") dan jelaskan alasan wait-and-see di
+note, JANGAN dihilangkan dari list.
+
 Balas HANYA JSON array valid (tanpa markdown, tanpa teks lain), tepat
 $topN elemen, masing-masing dengan struktur PERSIS:
-{"code":"KODE","support":angka,"resistance":angka,"buy_price":angka,"cut_loss":angka,"tp1":angka,"tp2":angka,"note":"alasan singkat max 1 kalimat, Bahasa Indonesia"}
+{"code":"KODE","status":"BUY atau WAIT","support":angka,"resistance":angka,"buy_price":angka,"cut_loss":angka,"tp1":angka,"tp2":angka,"note":"alasan singkat max 1 kalimat, Bahasa Indonesia"}
+
+Kalau status WAIT, tetap isi support/resistance dengan level teknikal
+terdekat yang relevan (boleh isi buy_price/cut_loss/tp1/tp2 dengan 0).
 ''';
 
     final url = Uri.parse(
@@ -339,10 +353,16 @@ $topN elemen, masing-masing dengan struktur PERSIS:
               ],
               'generationConfig': {
                 'responseMimeType': 'application/json',
+                // Prompt-nya cukup besar (puluhan kandidat + 10 objek
+                // terstruktur) - tanpa ini, sebagian/semua token bisa
+                // habis dipakai "thinking" internal Gemini 2.5 Flash,
+                // menyisakan output JSON kosong/terpotong.
+                'thinkingConfig': {'thinkingBudget': 0},
+                'maxOutputTokens': 4096,
               },
             }),
           )
-          .timeout(const Duration(seconds: 30));
+          .timeout(const Duration(seconds: 45));
 
       if (resp.statusCode != 200) return null;
 
@@ -361,10 +381,23 @@ $topN elemen, masing-masing dengan struktur PERSIS:
           .trim();
       if (rawText.isEmpty) return null;
 
-      final cleaned =
+      var cleaned =
           rawText.replaceAll('```json', '').replaceAll('```', '').trim();
 
-      final decoded = jsonDecode(cleaned);
+      dynamic decoded;
+      try {
+        decoded = jsonDecode(cleaned);
+      } catch (_) {
+        // Kalau output terpotong/ada teks liar di luar JSON, coba
+        // ekstrak substring dari '[' pertama sampai ']' terakhir
+        // sebelum benar-benar menyerah.
+        final start = cleaned.indexOf('[');
+        final end = cleaned.lastIndexOf(']');
+        if (start == -1 || end == -1 || end <= start) return null;
+        cleaned = cleaned.substring(start, end + 1);
+        decoded = jsonDecode(cleaned);
+      }
+
       // Be defensive: accept either a bare JSON array, or an object
       // wrapping it (in case the model doesn't follow the format
       // instruction exactly), e.g. {"picks": [...]}.
@@ -386,8 +419,13 @@ $topN elemen, masing-masing dengan struktur PERSIS:
         if (item is! Map) continue;
         final code = (item['code'] as String? ?? '').trim().toUpperCase();
         if (code.isEmpty) continue;
+        final status =
+            (item['status'] as String? ?? item['action'] as String? ?? 'BUY')
+                .trim()
+                .toUpperCase();
         picks.add(StockPick(
           code: code,
+          status: status,
           support: numOf(item['support']),
           resistance: numOf(item['resistance']),
           buyPrice: numOf(item['buy_price']),
