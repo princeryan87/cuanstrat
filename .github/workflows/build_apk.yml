@@ -6,7 +6,7 @@ on:
   workflow_dispatch: {}
 
 permissions:
-  contents: write   # <-- WAJIB ditambahkan, supaya boleh bikin GitHub Release
+  contents: write
 
 jobs:
   build:
@@ -30,8 +30,15 @@ jobs:
       - name: Ambil dependency
         run: flutter pub get
 
+      # Opsional: kalau 4 secrets ini sudah diisi di Settings > Secrets and
+      # variables > Actions, APK akan di-sign pakai keystore release yang
+      # stabil (update mulus, tidak perlu uninstall). Kalau belum diisi
+      # (kondisi sekarang), step ini otomatis di-skip dan build fallback
+      # ke debug signing seperti biasa.
       - name: Setup Android release keystore
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        env:
+          HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
+        if: ${{ env.HAS_KEYSTORE != '' }}
         run: |
           echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > android/app/release.keystore
           cat > android/key.properties << EOF
